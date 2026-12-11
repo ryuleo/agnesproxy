@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<!-- 手机要用：viewport 不能省，否则手机上按 980px 虚拟宽度渲染，整页缩成一条线 -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light">
+<title>AgnesProxy 面板</title>
+<link rel="icon" href="/static/icon.png">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<!-- 登录浮层：正常路径（双击托盘 / 重新运行 agnesproxy）会自动带 ?t= 令牌进来并自动登录，
+     所以绝大多数时候看不到这一层；只有会话过期（或手工打开 auth.require_login）时才出现。 -->
+<div class="overlay hidden" id="login">
+  <form class="modal" id="login-form">
+    <h2 id="login-title">需要登录</h2>
+    <p class="muted small" id="login-hint">
+      双击托盘图标（或重新运行 agnesproxy）会自动登录。
+    </p>
+    <input type="password" id="token" placeholder="管理密码" autocomplete="current-password" autocapitalize="off" spellcheck="false" enterkeyhint="go">
+    <p class="err" id="login-err"></p>
+    <button class="btn primary block" type="submit" id="login-submit">登录</button>
+    <button class="btn block" type="button" id="login-cancel">取消</button>
+    <p class="muted small" style="margin-top:10px">忘记管理密码？右键托盘图标 →
+      <b>系统设置</b>：本机打开的面板可直接重置密码（不需要旧密码）。</p>
+  </form>
+</div>
+
+<div id="app">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <span class="brand-text">
+        <strong>AgnesProxy</strong>
+        <span class="muted small" id="headline">本地代理</span>
+      </span>
+    </div>
+    <div class="topbar-actions">
+      <button class="btn" id="btn-restart" type="button">重启</button>
+      <button class="btn" id="btn-logout" type="button">退出登录</button>
+      <button class="btn danger-btn" id="btn-shutdown" type="button">停止</button>
+    </div>
+  </header>
+
+  <div class="alert hidden" id="warnings"></div>
+
+  <!-- 分区标签：三块，按「看 / 改」切——概览与统计是看，设置是改。
+       Key 管理原本独立一页，v1.31 并入设置：key 本来就是配置（导入导出
+       覆盖的就是 config.json），改 key 与改代理分散在两个页签反而割裂；
+       合并后页签少一个，手机上正好一排。旧 #keys 书签由 app.js 回落到设置页。 -->
+  <nav class="tabs" id="tabs">
+    <button class="tab active" type="button" data-pane="overview">概览</button>
+    <button class="tab" type="button" data-pane="stats">统计与日志</button>
+    <button class="tab" type="button" data-pane="settings">设置</button>
+  </nav>
+
+  <div class="pane" id="pane-overview">
+  <section class="card">
+    <div class="card-head">
+      <h2>接口地址</h2>
+      <span class="muted small">填进客户端的 Base URL（OpenAI 兼容）</span>
+    </div>
+    <!-- 直接显示出来 + 点一下复制：比一个「复制接口地址」按钮强，
+         因为用户常常要先「看一眼」自己该填什么。 -->
+    <p class="muted small">Base URL（填下面这个）</p>
+    <button class="copybox" id="base-url" type="button" title="点击复制接口地址">
+      <code id="base-url-text">—</code>
+      <span class="copy-hint">点击复制</span>
+    </button>
+    <!-- api_key 这一格是必要的：不少客户端/agent 框架不接受空 key，
+         留空直接构造失败，所以直接给一个能抄的值。 -->
+    <p class="muted small">api_key（照抄即可，填什么都会被代理忽略）</p>
+    <button class="copybox" id="api-key" type="button" title="点击复制 api_key">
+      <code>sk-proxy</code>
+      <span class="copy-hint">点击复制</span>
+    </button>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>接入说明</h2>
+      <span class="muted small">给 agent / 脚本读的一页，纯文本</span>
+    </div>
+    <p class="muted small">
+      不知道怎么接入时，把下面这个地址交给 agent（或直接 curl 它）：里面写着 Base URL 怎么填、
+      key 怎么填、图片和视频怎么调用、视频任务怎么轮询。
+    </p>
+    <button class="copybox" id="help-url" type="button" title="点击复制接入说明页地址">
+      <code id="help-url-text">—</code>
+      <span class="copy-hint">点击复制</span>
+    </button>
+    <p class="muted small">
+      <button class="btn small" id="btn-help-open" type="button">在新标签页打开说明</button>
+    </p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>总览</h2><span class="muted small" id="uptime"></span></div>
+    <div class="grid stats" id="status-grid"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>限额</h2><span class="muted small" id="rpm-note"></span></div>
+    <!-- 这四个数字是按订阅档给的，不是按 key 给的；面板拿不到「你这把 key 是哪档」，
+         所以只列参考值，不冒充。 -->
+    <p class="muted small">四档依次为 <b>Lite / Plus / Pro / Max</b>（每分钟请求数）。你的 key 属于哪档以 Agnes 控制台为准；
+      运行时真正的限流以 429 响应为准（代理会按 429 换 key + 冷却，不靠这张表拦请求）。</p>
+    <div class="grid rpm" id="rpm"></div>
+  </section>
+
+  <section class="card hidden" id="card-pending">
+    <div class="card-head">
+      <h2>在跑视频 <span class="badge" id="pending-count">0</span></h2>
+      <button class="btn small" id="btn-pending-flush" type="button">全部放弃</button>
+    </div>
+    <p class="muted small">已建单、还没回查到终态的任务。重启丢过亲和表的旧任务会一直轮询 404，在这里手动放弃——放弃不记产出。新任务正常结算，不用管。</p>
+    <div id="pending-list"></div>
+  </section>
+  </div>
+
+  <div class="pane hidden" id="pane-stats">
+  <section class="card">
+    <div class="card-head">
+      <h2>调用趋势</h2>
+      <div class="seg" id="range-seg" role="group" aria-label="统计区间">
+        <button class="seg-btn on" type="button" data-range="today" aria-pressed="true">今天</button>
+        <button class="seg-btn" type="button" data-range="7" aria-pressed="false">过去 7 天</button>
+        <button class="seg-btn" type="button" data-range="30" aria-pressed="false">过去 30 天</button>
+      </div>
+    </div>
+    <div class="ucards" id="chart-cards"></div>
+    <div id="chart" class="chart"></div>
+    <div id="chart-note" class="muted small"></div>
+    <!-- 图例两色两轴（FR-8.21）：指标切换与「每次/累计」开关在 v1.31 移除——
+         每个档位的形态是写死的（今天=当日累计、7/30 天=每日总量），
+         没有选项就没有第五次返工。 -->
+    <div class="legend">
+      <span class="lg"><i class="lg-line"></i>图片张数（左轴）</span>
+      <span class="lg"><i class="lg-line green"></i>视频秒数（右轴）</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>今日产出</h2><span class="muted small">按调用类型分列，跨天自动归零</span></div>
+    <p class="muted small">视频按<b>返回的秒数</b>记账（请求 "5" 秒上游可能只给 "4"）；标「估」的是任务还没查到终态、暂按请求秒数估的。</p>
+    <p class="muted small" id="output-note"></p>
+    <div class="grid stats" id="output-grid"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>各 key 用量</h2><span class="muted small">合计可小于上方产出（自 0.2.12 起归账）</span></div>
+    <p class="muted small">两处天然对不上：① <b>轮询不计次</b>后，日账本里的次数只算建单/出图/对话，逐号行也是同口径；
+    ② 打在一把<b>已停用或已删掉</b>的号上的请求，只在日账本计数 —— 那把号在表里没有行，所以「各号相加」会小于「今日产出」。
+    秒数/张数按<b>建单那把号</b>归账（换号续跑也记在它头上）；
+    ③ <b>按号归账是 0.2.12 才上线的</b> —— 之前的图与视频只有日总量、没有号归属，所以这里的
+    「累计」比「今日产出/总账」小是<b>历史欠账，不是丢数据</b>（旧账无法回填，也不该硬凑）。</p>
+    <div id="perkey"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>请求分布</h2><span class="muted small">累计口径，不分天</span></div>
+    <div id="dist"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head">
+      <h2>失败日志 <span class="badge" id="fail-count">0</span></h2>
+    </div>
+    <!-- 错误码速查（FR-9.17）：失败日志里的「kind + HTTP 码」对人不友好——
+         每类码是什么问题、代理已经做了什么、该谁动手，这里一次说清。
+         语义权威是 internal/classify/classify.go：改分类必须同步本表与 /help。 -->
+    <details class="err-quick">
+      <summary>看不懂 400 / 403 / 404 / 429 / 5xx？点开错误码速查</summary>
+      <div class="eh">
+        <p><b>400 / 422 <i>bad_request</i></b>　调用方的参数不符合上游要求（常见：图片尺寸不是 16 的倍数、视频 seconds 传了数字而不是字符串）。代理<b>不换号</b>——换哪把都会再 400。→ 看上游返回的 <code>detail</code> 修参数；模型名对照「设置 → 模型清单」。</p>
+        <p><b>401 <i>auth_invalid</i></b>　key 错了、过期或已删除。代理把这把号<b>标死</b>并自动换下一把。→ 到设置页换新 key，保存后立即生效。</p>
+        <p><b>402 <i>quota</i></b>　额度不足（5 小时窗口用完或余额不够）。代理让这把号<b>冷却 5 小时</b>并换号。→ 等窗口重置，或在面板点「立即复活」强行试一把。</p>
+        <p><b>403 <i>auth_scope</i></b>　权限受限：模型没订阅、账号档位不够、IP/地区受限。代理<b>换号但不标死</b>（官方口径 403 可能是误杀）。→ 确认这个账号订阅了该模型。</p>
+        <p><b>404 <i>not_found</i></b>　路径或模型名不存在（最常见：脚本里模型名打错）。代理<b>不换号</b>——换谁都 404。→ 对照「设置 → 模型清单」里的名字，一字不差。</p>
+        <p><b>429 <i>rate_limit</i></b>　这把号这一分钟的 RPM 打满了。代理<b>冷却 60 秒</b>并换号。视频的 RPM 特别小（每分钟 2–5 次），批量建单请放慢节奏。</p>
+        <p><b>409 / 413 / 499</b>　409 = 同一任务重复提交冲突；413 = 请求体超过代理的 32MB 上限；499 = 你自己取消了请求。均原样透传。</p>
+        <p><b>5xx <i>upstream_5xx</i></b>　上游（Agnes 那边）故障或拥堵——<b>不是你的参数问题</b>。图片/视频建单时代理会直接换一把号重试（带 task_id 的响应不重放，防重复扣费）；文本请求原样透传。连片 503 = 上游在抖，等一会再跑。</p>
+        <p><b><i>network</i></b>　连不上上游（DNS / TLS / 超时）。代理会按官方口径换备用网关再试。</p>
+        <p><b>502 proxy_no_available_key</b>　代理自产的错误：健康池空了（全在冷却 / 标死 / 停用）。→ 等冷却恢复，或到设置页检查 key。</p>
+        <p class="muted small">失败日志每行格式：<code>端点 · 错误类别 · HTTP 状态码 ｜ 耗时</code>。改分类语义时必须同步本表与 /help（权威：internal/classify/classify.go）。</p>
+      </div>
+    </details>
+    <div id="fails"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>反馈通道 <span class="badge" id="fb-count">0</span></h2>
+      <button class="btn small" id="btn-feedback-clear" type="button">全部忽略</button></div>
+    <p class="muted small">调用方（agent/脚本）遇到奇怪问题可以 POST /feedback 提交便签（自动附技术现场），这里定时查看。忽略即删；最多保留 50 条。</p>
+    <div id="feedback-list"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>日志</h2><span class="muted small">最近 100 行</span></div>
+    <p class="muted small">每次调用一行：<code>成功/失败 &lt;路径&gt; key=&lt;短id&gt; model=&lt;模型&gt; HTTP &lt;码&gt; &lt;耗时&gt; 尝试=N 换号=N req=&lt;请求id&gt;</code>；视频终态行带 <code>结算任务=&lt;id&gt; 秒=N</code>，代轮询只记状态翻转（终态/限流退避/建单号不可用）。按天落盘在数据目录 logs\ 下。</p>
+    <pre class="logs" id="logs"></pre>
+  </section>
+  </div>
+
+  <div class="pane hidden" id="pane-settings">
+
+  <!-- Key 管理（v1.31 由独立页签并入设置）：key 就是配置——导入导出覆盖的
+       就是 config.json——改 key 与改代理同页；置顶因为它是这里最高频的内容。 -->
+  <section class="card">
+    <div class="card-head">
+      <h2>Key <span class="badge" id="key-count">0</span></h2>
+      <button class="btn small" id="btn-add" type="button">添加</button>
+    </div>
+
+    <form class="row add-form hidden" id="add-form">
+      <input type="password" id="add-secret" placeholder="key（cpk-… 或 sk-…）" autocomplete="off" spellcheck="false">
+      <select id="add-host">
+        <option value="">默认网关（国际站 · apihub.agnes-ai.cn）</option>
+        <option value="https://apihub.agnes-ai.cn">国际站 · apihub.agnes-ai.cn</option>
+        <option value="https://api.agnes-ai.cn">国内站 · api.agnes-ai.cn</option>
+      </select>
+      <input type="text" id="add-note" placeholder="备注（可选）" autocomplete="off">
+      <button class="btn primary" type="submit">保存</button>
+      <button class="btn" id="add-cancel" type="button">取消</button>
+    </form>
+
+    <div class="keys-toolbar">
+      <div class="seg" id="class-seg" role="group" aria-label="按调用类型排序">
+        <button class="seg-btn on" type="button" data-class="chat" aria-pressed="true">文本</button>
+        <button class="seg-btn" type="button" data-class="images" aria-pressed="false">图像</button>
+        <button class="seg-btn" type="button" data-class="video" aria-pressed="false">视频</button>
+      </div>
+      <p class="muted small" id="key-order-note">三类调用各有一份顺序，互不影响。按住 ⠿ 拖动或点 ↑ ↓ 调整。</p>
+    </div>
+
+    <div id="keys"></div>
+    <div class="pager hidden" id="keys-pager">
+      <button class="btn small" id="kp-prev" type="button">‹ 上一页</button>
+      <span class="pg-info" id="kp-info"></span>
+      <button class="btn small" id="kp-next" type="button">下一页 ›</button>
+    </div>
+  </section>
+
+  <!-- 模型清单（v1.31 从统计页挪入，FR-15.1 修订）：它答的是「这些 key 能调什么」，
+       跟在 key 区后面顺理成章；统计页从此只留账目。 -->
+  <section class="card">
+    <div class="card-head">
+      <h2>模型清单</h2>
+      <button class="btn small" id="btn-models" type="button">重新获取</button>
+    </div>
+    <p class="muted small">按站各问一次上游 <code>GET /v1/models</code>（两站互不相通，一把号只问得出自己那站）。点模型名复制。下方「key 卡片显示配置」列表：点条目划掉/恢复，划掉的模型不再出现在 key 卡片。清单只读不计费；60 秒内的自动刷新走缓存，不会多打上游。</p>
+    <div id="models-body" class="mgrid"></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>代理</h2></div>
+    <label class="switch">
+      <input type="checkbox" id="autostart">
+      <span>开机自动启动（写入当前用户注册表，不需要管理员）</span>
+    </label>
+
+    <div class="field-row">
+      <label class="field">
+        <span class="muted small">监听地址</span>
+        <select id="listen">
+          <option value="127.0.0.1">127.0.0.1（只允许本机）</option>
+          <option value="0.0.0.0">0.0.0.0（局域网，手机可访问）</option>
+        </select>
+      </label>
+      <button class="btn" id="btn-listen" type="button">保存监听</button>
+    </div>
+    <p class="muted small" id="listen-note"></p>
+
+    <div class="field-row">
+      <label class="field">
+        <span class="muted small">监听端口</span>
+        <input type="number" id="port" min="1" max="65535" step="1" class="num-input" placeholder="8787">
+      </label>
+      <button class="btn" id="btn-port" type="button">保存端口</button>
+    </div>
+    <p class="muted small" id="port-note"></p>
+
+    <div class="field-row">
+      <label class="field">
+        <span class="muted small">管理密码</span>
+        <input type="password" id="pass-new" placeholder="新密码（至少 8 位）" autocomplete="new-password">
+      </label>
+      <label class="field">
+        <span class="muted small">旧密码（改密码时填）</span>
+        <input type="password" id="pass-old" placeholder="当前密码" autocomplete="current-password">
+      </label>
+      <button class="btn primary" id="btn-pass" type="button">保存密码</button>
+      <button class="btn" id="btn-pass-clear" type="button">清除密码</button>
+    </div>
+    <p class="muted small" id="pass-note"></p>
+
+    <p class="muted small" id="hint-dir"></p>
+    <p class="muted small" id="hint-log"></p>
+  </section>
+
+  <!-- 视频查询参数（FR-4.12 修订 v1.63）：首查延迟。上游对刚建的单有查询
+       冷却期（实测建单后 5s 首查必 429），首查延后躲过冷却期一次过。 -->
+  <section class="card" id="poll-settings-card">
+    <div class="card-head"><h2>视频查询</h2></div>
+    <p class="muted small">建单成功后<b>等多久才开始查进度</b>。上游对刚建的任务有查询冷却期，
+       查得太早必撞 429（退避 30 秒起）——默认 30 秒首查一次过，任务反而更快拿到结果。</p>
+    <div class="field-row">
+      <label for="poll-first-poll">首查延迟（秒）</label>
+      <input type="number" id="poll-first-poll" min="0" max="600" step="5" class="num-input">
+      <button class="btn primary" id="btn-poll-save" type="button">保存</button>
+    </div>
+    <p class="muted small" id="poll-note"></p>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h2>导入 / 导出</h2></div>
+    <p class="muted small">导出的是<b>明文 key</b>（不然换台机器没法用），请像密码一样保管。
+      导入是<b>整体覆盖</b>：会把 config.json（key 密文块 + 顺序 + 备注）换成包里的内容，统计与冷却记录不动。</p>
+    <div class="field-row">
+      <button class="btn" id="btn-export" type="button">导出配置</button>
+      <button class="btn" id="btn-import" type="button">导入配置…</button>
+      <input type="file" id="import-file" accept=".json,application/json" class="file-hidden">
+    </div>
+    <p class="muted small" id="io-note"></p>
+  </section>
+
+  <footer class="footer muted small">
+    <p id="footer-net">默认只监听本机 <code>127.0.0.1</code>。
+       <code>/status</code> 与 <code>/stats</code> 免登录，但绝不返回 key 明文。</p>
+    <p>想用手机访问：把监听地址改成 <code>0.0.0.0</code> 并设置管理密码（至少 8 位），
+       然后在手机上打开 <code>http://本机IP:端口</code>。改完需要重启 AgnesProxy。</p>
+  </footer>
+  </div>
+
+</div>
+
+<div class="toast hidden" id="toast"></div>
+<script src="/static/app.js"></script>
+</body>
+</html>

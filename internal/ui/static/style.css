@@ -1,0 +1,617 @@
+/* AgnesProxy 面板样式
+ *
+ * 三条硬规则：
+ * 1) 浅色主题——白底、深字。面板是白天对着看的工具，不是夜间监控盘；
+ *    配色全部走 :root 变量，改主题只动那一处。
+ * 2) 不铺满——内容限宽居中（#app max-width）。管理面板在 27 寸屏上拉满一行会
+ *    把「健康 key 1/1」这种短信息摊到两米外，读起来很累。
+ * 3) 手机优先——断点只在 max-width 媒体查询里加规则，宽屏永远走基准样式；
+ *    触屏设备（hover:none）单独把点击区加大，避免手指点不中。
+ */
+
+:root {
+  --bg: #f1f5f9;
+  --card: #ffffff;
+  --card2: #f8fafc;
+  --line: #e2e8f0;
+  --line-strong: #cbd5e1;
+  --text: #1e293b;
+  --muted: #64748b;
+  --ok: #15803d;
+  --warn: #b45309;
+  --bad: #b91c1c;
+  --accent: #2563eb;
+  --radius: 10px;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 14px/1.55 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+}
+
+#app {
+  max-width: 880px;
+  margin: 0 auto;
+  padding: 16px 14px 48px;
+}
+
+code, pre, .mono { font-family: ui-monospace, Consolas, "Cascadia Mono", monospace; }
+
+a { color: var(--accent); }
+
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.hidden { display: none !important; }
+/* 原生 hidden 属性在作者样式面前会被压掉（.btn.block 的 display:block 就能让
+   「令牌档隐藏登录按钮」失效）——统一提高一档，让 el.hidden = true 真的隐藏。 */
+[hidden] { display: none !important; }
+
+/* ---------- 顶栏 ---------- */
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.brand { display: flex; align-items: center; gap: 8px; }
+.brand-text { display: flex; flex-direction: column; line-height: 1.25; }
+
+.logo {
+  width: 10px; height: 26px;
+  border-radius: 3px;
+  background: var(--accent);
+}
+
+.topbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* ---------- 按钮 ---------- */
+
+.btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--card);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn:hover { border-color: var(--line-strong); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.danger-btn { border-color: #fecaca; color: #b91c1c; background: #fff; }
+.btn.danger-btn:hover { border-color: #fca5a5; background: #fef2f2; }
+.btn.small { padding: 5px 9px; font-size: 12px; }
+.btn.block { display: block; width: 100%; margin-top: 8px; }
+
+/* ---------- 卡片 ---------- */
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, .04);
+}
+
+/* 接口地址：整块可点，点一下复制。用 <button> 而不是 <div>，
+   键盘 Tab + 回车天然能用（手机上也一样）。 */
+.copybox {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: var(--card2);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--text);
+}
+.copybox:hover { border-color: var(--accent); background: #eff6ff; }
+.copybox:active { background: #dbeafe; }
+.copybox code {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.copybox .copy-hint {
+  flex: none;
+  font-size: 12px;
+  color: var(--accent);
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.card-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+
+.badge {
+  display: inline-block;
+  min-width: 20px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--card2);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 插件卡的状态徽标：绿=已激活，红=故障/停用，默认=休眠 */
+.badge.on { background: #dcfce7; color: #166534; border-color: #bbf7d0; }
+.badge.off { background: #fee2e2; color: #991b1b; border-color: #fecaca; }
+
+
+.alert {
+  border: 1px solid #fcd34d;
+  background: #fffbeb;
+  color: #92400e;
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  font-size: 13px;
+}
+
+/* ---------- 指标格子 ---------- */
+
+.grid { display: grid; gap: 10px; }
+
+.grid.stats { grid-template-columns: repeat(auto-fit, minmax(124px, 1fr)); }
+.grid.rpm { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+/* 限额是「60 / 80 / 100 / 150」这种长串：给足宽度、字号收一点，避免折行把数字劈成两半 */
+.grid.rpm .cell .v { font-size: 14.5px; white-space: nowrap; }
+
+.cell {
+  background: var(--card2);
+  border-radius: 8px;
+  padding: 9px 11px;
+}
+.cell .k { font-size: 12px; color: var(--muted); }
+.cell .v {
+  font-size: 17px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  word-break: break-all;
+}
+.cell .v.ok { color: var(--ok); }
+.cell .v.warn { color: var(--warn); }
+.cell .v.bad { color: var(--bad); }
+
+/* ---------- 分区标签（切页）---------- */
+
+.tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+.tab {
+  flex: 1 1 0;
+  min-width: 84px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.tab:hover { color: var(--text); border-color: var(--muted); }
+.tab.active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--card);
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+/* ---------- 分页条 ---------- */
+
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 4px;
+  justify-content: center;
+}
+.pager .pg-info {
+  font-size: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+.pager .btn[disabled] { opacity: .4; cursor: default; }
+
+/* ---------- key 卡片 ---------- */
+
+.key-card {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+  background: var(--card2);
+}
+.keys-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin: 2px 0 12px;
+}
+.keys-toolbar .muted { margin: 0; }
+
+.key-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-start;
+}
+/* 名字自适应宽度把标签推到右边：否则 space-between 会把掩码串居中，
+   读起来像标题而不是一行数据。 */
+.key-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  word-break: break-all;
+}
+.key-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--muted); }
+.key-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 9px; }
+.key-actions .move-btn {
+  min-width: 34px;
+  padding-left: 0;
+  padding-right: 0;
+  font-size: 15px;
+  line-height: 1;
+  /* ↑↓ 是单字形，用等宽字体才不会跟着中文字体忽宽忽窄。 */
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+.key-actions .btn { flex: 0 1 auto; }
+
+.tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+.tag.ok { color: var(--ok); border-color: #bbf7d0; background: #f0fdf4; }
+.tag.warn { color: var(--warn); border-color: #fde68a; background: #fffbeb; }
+.tag.bad { color: var(--bad); border-color: #fecaca; background: #fef2f2; }
+.tag.paid { color: #92400e; border-color: #fde68a; background: #fffbeb; }
+/* 两站必须一眼分清：国内站暖色（橙），国际站冷色（青）。
+   之前两个都是蓝紫，放一起分不出来。 */
+.tag.cn { color: #b45309; border-color: #fcd34d; background: #fffbeb; }
+.tag.intl { color: #0e7490; border-color: #a5f3fc; background: #ecfeff; }
+
+/* ---------- 拖动排序 ---------- */
+/* touch-action: none 是必需的：不写的话手机上按住一拖就被当成滚动页面，
+   pointermove 收不到，拖动直接失效。 */
+.drag-handle {
+  cursor: grab;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 3px 5px;
+  margin-right: 2px;
+  border-radius: 4px;
+  user-select: none;
+  touch-action: none;
+}
+.drag-handle:hover { color: var(--text); background: #e2e8f0; }
+.drag-handle:active { cursor: grabbing; }
+/* 停用的 key：整框连同里面的文字一起变淡（用户 m05081「整个框 + 里面文字都变淡一点」）。
+   悬停时恢复到 .85，既能一眼看出是停用，又不至于连「启用」按钮都摸不清。 */
+.key-card.is-off {
+  opacity: .42;
+  filter: saturate(.45);
+  border-style: dashed;
+  border-color: #d7dee8;
+  background: #eef2f7;
+  transition: opacity .15s ease;
+}
+.key-card.is-off:hover, .key-card.is-off:focus-within { opacity: .85; }
+.key-card.is-off .key-name { text-decoration: line-through; text-decoration-color: #94a3b8; }
+.key-card.dragging { opacity: .55; }
+.key-card.drop-before { box-shadow: 0 -3px 0 0 #2563eb; }
+.key-card.drop-after { box-shadow: 0 3px 0 0 #2563eb; }
+
+.err { color: var(--bad); font-size: 12px; }
+/* 冷却恢复提示：琥珀色 + 等宽数字，让人一眼看出「什么时候能用」 */
+.cool-note {
+  color: #b45309;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  padding: 4px 8px;
+  margin: 6px 0 0;
+  font-size: 12px;
+}
+
+/* ---------- 键值行 / 日志 ---------- */
+
+.rows { display: flex; flex-direction: column; gap: 3px; }
+.row-item {  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  border-bottom: 1px dashed var(--line);
+  padding: 3px 0;
+}
+.row-item:last-child { border-bottom: none; }
+.row-item .n { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-item .c { font-variant-numeric: tabular-nums; }
+
+.logs {
+  margin: 0;
+  max-height: 260px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-all;
+  color: var(--muted);
+  background: var(--card2);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+/* 失败日志（FR-8.4 v1.52 修订）：同类折叠计数 + 固定高度滚动（与「日志」卡同款）。 */
+#fails { max-height: 260px; overflow: auto; }
+.fail-group { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 6px; background: var(--card); }
+.fail-group > summary { cursor: pointer; list-style: none; padding: 7px 10px; }
+.fail-group > summary::-webkit-details-marker { display: none; }
+.fail-group > summary:hover { background: #fef2f2; border-radius: 8px; }
+.fail-group .badge.fail-mul { margin-left: 8px; background: #fef2f2; color: var(--bad); border: 1px solid #fecaca; }
+.fail-detail { border-top: 1px dashed var(--line); padding: 6px 10px 8px; }
+.row-item.sub { font-size: 12px; color: var(--muted); }
+
+/* ---------- 表单 ---------- */
+
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.add-form { margin-bottom: 12px; }
+
+input[type=text], input[type=password], select {
+  background: #fff;
+  border: 1px solid var(--line-strong);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 14px;
+  min-width: 0;
+}
+input[type=text]:focus, input[type=password]:focus, select:focus {
+  outline: 2px solid rgba(37, 99, 235, .25);
+  border-color: var(--accent);
+}
+.add-form input[type=password] { flex: 1 1 260px; }
+.add-form input[type=text] { flex: 1 1 140px; }
+
+.switch { display: flex; align-items: flex-start; gap: 9px; font-size: 14px; }
+.switch input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: var(--accent); }
+
+/* 设置里的「一行几个控件」：宽屏一行、窄屏自动折行（手机上一列到底） */
+.field-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 12px; }
+.field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 180px; min-width: 0; }
+.field select, .field input { width: 100%; }
+.field-row .btn { flex: 0 0 auto; }
+.cell .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.file-hidden { display: none; }
+
+.footer { margin-top: 18px; line-height: 1.6; }
+.footer p { margin: 4px 0; }
+
+/* ---------- 浮层 ---------- */
+
+.overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, .45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+  z-index: 50;
+}
+
+.modal {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  width: 360px;
+  max-width: 100%;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, .18);
+}
+.modal h2 { margin: 0 0 6px; font-size: 16px; }
+.modal input[type=password] { width: 100%; margin-top: 4px; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  background: rgba(30, 41, 59, .96);
+  border: 1px solid #0f172a;
+  color: #f8fafc;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 13px;
+  max-width: min(88vw, 420px);
+  z-index: 60;
+}
+.toast.bad { background: rgba(127, 29, 29, .96); border-color: #7f1d1d; color: #fee2e2; }
+
+/* ---------- 手机 ---------- */
+
+@media (max-width: 679px) {
+  #app { padding: 12px 12px 40px; }
+  .field-row .btn { flex: 1 1 100%; }
+  .tab { flex: 1 1 44%; padding: 11px 8px; }
+  .topbar { align-items: flex-start; }
+  .topbar-actions { width: 100%; }
+  .topbar-actions .btn { flex: 1 1 auto; text-align: center; }
+  .grid.stats { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+  .card { padding: 12px 13px; }
+  .key-actions .btn { flex: 1 1 30%; text-align: center; }
+  .row-item .n { white-space: normal; }
+  .logs { max-height: 200px; }
+}
+
+/* 触屏：手指比鼠标粗，按钮和勾选框都要更大才好点 */
+@media (hover: none) and (pointer: coarse) {
+  .btn { padding: 10px 14px; }
+  .btn.small { padding: 8px 11px; }
+  .switch input { width: 22px; height: 22px; }
+  input[type=text], input[type=password], select { padding: 11px 12px; font-size: 16px; }
+}
+
+/* ---- 调用趋势图（FR-8.9 / FR-8.10，视觉参照 wild-work 用量页） ---- */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg-btn {
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 12px; padding: 5px 12px; cursor: pointer; font-family: inherit;
+}
+.seg-btn + .seg-btn { border-left: 1px solid var(--line); }
+.seg-btn.on { background: var(--accent, #2563eb); color: #fff; font-weight: 600; }
+.ucards {
+  /* FR-8.21：汇总卡从 4 张减到 3 张后改 auto-fit——空轨道自动坍缩，
+     不会再出现「4 列网格放 3 张卡、右侧留一个空位」的样式欠账。 */
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr));
+  gap: 8px; margin: 10px 0 4px;
+}
+.ucard { background: var(--card2, #f8fafc); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; min-width: 0; }
+.ucard-label { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ucard-value { font-size: 19px; font-weight: 700; margin-top: 2px; }
+.ucard-value.ok { color: var(--ok, #15803d); }
+.ucard-value.bad { color: var(--bad, #dc2626); }
+.chart { position: relative; margin-top: 6px; }
+.chart-svg { display: block; width: 100%; height: auto; }
+.grid-line { stroke: #eef2f7; stroke-width: 1; }
+.axis-line { stroke: #dbe3ee; stroke-width: 1; }
+.axis-text { fill: #94a3b8; font-size: 10.5px; font-family: inherit; }
+/* 右轴（视频秒数）刻度用线的颜色标注归属，左右轴不看颜色标签就会读串 */
+.axis-sec { fill: #16a34a; }
+.area { fill: url(#chartFill); }
+.line { fill: none; stroke: #2563eb; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.line.green { stroke: #16a34a; }
+.cross { stroke: #94a3b8; stroke-width: 1; stroke-dasharray: 3 3; }
+.dot { fill: #2563eb; stroke: #fff; stroke-width: 1.5; }
+.dot.green { fill: #16a34a; }
+.chart-tip {
+  position: absolute; top: 0; pointer-events: none; white-space: nowrap;
+  background: rgba(15, 23, 42, .88); color: #fff; font-size: 12px;
+  padding: 4px 8px; border-radius: 6px; max-width: 100%;
+}
+.legend { display: flex; align-items: center; gap: 16px; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.legend .lg { display: inline-flex; align-items: center; gap: 6px; }
+.legend .lg-line { width: 18px; height: 2px; background: #2563eb; border-radius: 2px; }
+.legend .lg-line.green { background: #16a34a; }
+@media (max-width: 679px) {
+  .seg-btn { padding: 6px 9px; }
+  .ucard-value { font-size: 17px; }
+  .legend { gap: 12px; flex-wrap: wrap; }
+}
+
+/* ---- 统计页「各 key 用量」（从 Key 管理搬过来，用户 m05126） ---- */
+.pk-row { padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.pk-row:last-child { border-bottom: 0; }
+.pk-row.is-zero { opacity: .62; }
+.pk-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.pk-name { font-family: ui-monospace, Consolas, monospace; }
+.pk-num { margin-left: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pk-bar { height: 6px; border-radius: 3px; background: var(--line); margin: 6px 0 4px; overflow: hidden; }
+.pk-bar i { display: block; height: 100%; background: var(--accent, #2563eb); border-radius: 3px; }
+.pk-sub { font-size: 12px; color: var(--muted); }
+
+/* 错误码速查（FR-9.17）：折叠在失败日志卡里，收起时不占常用视线 */
+.err-quick { margin: 0 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--card2); }
+.err-quick summary { cursor: pointer; padding: 8px 12px; font-size: 13px; color: var(--muted); user-select: none; }
+.err-quick summary:hover { color: var(--text); }
+.err-quick[open] summary { border-bottom: 1px dashed var(--line); color: var(--text); }
+.err-quick .eh { padding: 9px 12px 11px; display: flex; flex-direction: column; gap: 7px; }
+.err-quick .eh p { margin: 0; font-size: 12.5px; line-height: 1.65; }
+.err-quick .eh b { color: var(--text); font-family: ui-monospace, Consolas, monospace; }
+.err-quick .eh i { color: var(--muted); font-style: normal; font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; }
+
+/* 在跑视频徽标（FR-8.22）：呼吸圆点 + 蓝标签，一眼看出「这把号此刻有单在跑」。
+   触屏/低电量用户尊重 prefers-reduced-motion，不动画。 */
+.tag.live { color: #1d4ed8; border-color: #93c5fd; background: #eff6ff; }
+.live-dot {
+  display: inline-block;
+  width: 7px; height: 7px;
+  border-radius: 50%;
+  background: #2563eb;
+  margin-right: 3px;
+  animation: livePulse 1.2s ease-in-out infinite;
+}
+@keyframes livePulse { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* 模型清单（FR-15）：按站分列，模型名做成可点复制的 chip */
+.mgrid { display: flex; flex-wrap: wrap; gap: 14px; }
+.mcol { flex: 1 1 320px; min-width: 260px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--card); }
+.mhead { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.mchips { display: flex; flex-wrap: wrap; gap: 6px; }
+.mchip { font: inherit; font-size: 12px; font-family: ui-monospace, Consolas, monospace; padding: 4px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); cursor: pointer; }
+.mchip:hover { border-color: var(--accent); background: #eff6ff; }
+.merr { font-size: 12px; color: var(--bad); background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 8px 10px; word-break: break-all; }
+/* 每 key 调用过滤（FR-3.16）：平铺在 key 卡片底部。密度优先——14 个模型 × N 张卡，
+   全靠小号 chip 与流式换行压住高度。 */
+.key-filter { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.kf-title { font-size: 11px; color: var(--muted, #64748b); margin-bottom: 6px; }
+.kf-classes { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.kf-class { font: inherit; font-size: 12px; padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 999px; background: var(--card); cursor: pointer; }
+.kf-class:hover { border-color: var(--accent); background: #eff6ff; }
+.kf-class.off { color: #92400e; border-color: #fde68a; background: #fffbeb; text-decoration: line-through; }
+.kf-chips { margin-bottom: 8px; }
+.kf-chip { font: inherit; font-size: 12px; font-family: ui-monospace, Consolas, monospace; padding: 3px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); cursor: pointer; }
+.kf-chip:hover { border-color: var(--accent); background: #eff6ff; }
+.kf-chip.blocked { color: #92400e; border-color: #fde68a; background: #fffbeb; text-decoration: line-through; }
+/* FR-3.17 时段禁用行：与过滤区同族（虚线分隔、同一批控件），差一个时间控件段 */
+.key-schedule { margin-top: 8px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.ks-times { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.ks-time { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); color: inherit; }
+.ks-dash { color: var(--muted, #64748b); font-size: 12px; }
+.ks-clear { margin-left: auto; }
+/* 模型清单卡里被「从 key 卡片隐藏」的 chip：淡化但保留可复制 */
+
+/* 「key 卡片显示配置」列表（v0.2.58）：点行划掉/恢复，交互对齐 key 列表 */
+.mhide { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
+.mhide-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.mhide-group { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.mhide-row { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 12px; font-family: ui-monospace, Consolas, monospace; padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); cursor: pointer; transition: opacity .25s ease, border-color .15s ease, background .15s ease; }
+.mhide-row:hover { border-color: var(--accent); background: #eff6ff; }
+.mhide-row.gone { opacity: .5; border-style: dashed; }
+.mhide-row.gone:hover { opacity: .8; }
+/* 划掉线：伪元素从左往右扫过（宽 0→100%），划掉/恢复时都能看到状态移动 */
+.mhide-row .mhide-name { position: relative; transition: opacity .3s ease; }
+.mhide-row .mhide-name::after { content: ''; position: absolute; left: 0; top: 50%; height: 1px; width: 0; background: currentColor; transition: width .3s ease; }
+.mhide-row.gone .mhide-name { opacity: .75; }
+.mhide-row.gone .mhide-name::after { width: 100%; }
+.mhide-name { min-width: 0; word-break: break-all; }
+/* 统计页每把 key 的两行补充信息：网关/站点/冷却（从 key 管理搬来）与今日产出。 */
+.pk-info { font-family: ui-monospace, Consolas, monospace; word-break: break-all; }
+.pk-out { color: var(--ok, #16a34a); }
+/* FR-4.12 修订 v1.63：视频查询参数卡的首查延迟输入 */
+.num-input { width: 110px; padding: 6px 8px; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--card); color: inherit; font: inherit; }

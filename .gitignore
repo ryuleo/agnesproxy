@@ -1,0 +1,22 @@
+# 运行期数据与构建产物 —— 里面有真实 key、日志、状态，绝不入库
+/dist/
+/logs/
+/key.txt
+/key.txt.bak*
+/state.json
+*.lock
+
+# 构建产物
+*.exe
+*.zip
+*.log
+
+# 文档历史备份（git 从今往后就是历史，不再需要 .bak）
+*.bak-*
+
+# 一次性编辑脚本与缓存
+_*.py
+__pycache__/
+agnesproxy.exe~
+*.exe~
+agnesproxy.exe.prev

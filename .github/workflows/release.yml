@@ -1,0 +1,79 @@
+name: release
+
+# 推 tag（v0.2.83 这种）时自动跑完整发布门禁，并把 exe/zip 挂到 GitHub Release。
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: 把 gcc 加入 PATH
+        shell: pwsh
+        run: |
+          "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: rsrc 就位
+        run: go install github.com/akavel/rsrc@latest
+
+      # build.ps1 会：图标 → rsrc → vet → test -race → build → selftest → zip
+      - name: 发布门禁 + 打包
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          ./build.ps1 -Version $ver -OutRoot "$env:GITHUB_WORKSPACE\release"
+
+      - name: 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release/agnesproxy-*-win64.zip
+            release/dist/agnesproxy.exe
+
+  # Linux 产物：纯 Go 交叉编译（CGO 关闭），一次出 amd64 + arm64 两个 tar.gz。
+  # 跑不了产物级 selftest（脚本在 ubuntu 上其实是「本机编译」，所以这里顺带跑一遍）。
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: 编译 + 打包（linux amd64/arm64）
+        shell: pwsh
+        run: |
+          $ver = $env:GITHUB_REF_NAME -replace '^v', ''
+          ./build-linux.ps1 -Version $ver -OutRoot "$env:GITHUB_WORKSPACE/release"
+
+      - name: 产物自检（本机就是 linux，能直接跑）
+        run: ./release/dist/agnesproxy-linux-amd64 --selftest
+
+      - name: 发布到 GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/agnesproxy-*-linux-*.tar.gz
+            release/dist/agnesproxy-linux-*
+

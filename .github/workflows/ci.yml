@@ -1,0 +1,62 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # -race 需要 cgo + gcc：装 MinGW 并放进 PATH
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+
+      - name: 把 gcc 加入 PATH
+        shell: pwsh
+        run: |
+          "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: go vet
+        run: go vet -tags agnes ./...
+
+      - name: go test -race
+        run: go test -race -tags agnes ./...
+
+      - name: go build
+        shell: pwsh
+        run: go build -tags agnes -o "$env:RUNNER_TEMP\agnesproxy.exe" ./cmd/agnesproxy
+
+  # Linux 产物是纯 Go（托盘走 dbus，不需要 cgo），在 ubuntu 上验证「按 linux 口径能编过」，
+  # 防止只改 Windows 分支（*_windows.go）时悄悄弄坏交叉编译。
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: go vet (linux)
+        run: GOOS=linux go vet -tags agnes ./...
+
+      - name: go build (linux)
+        run: |
+          CGO_ENABLED=0 GOOS=linux go build -tags agnes -trimpath \
+            -o "$RUNNER_TEMP/agnesproxy-linux-amd64" ./cmd/agnesproxy
+
