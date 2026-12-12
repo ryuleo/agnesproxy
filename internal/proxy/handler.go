@@ -511,16 +511,27 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"key 列表为空或全部被过滤，请检查配置", true)
 		return
 	}
-	// FR-3.16 严格排除的可解释性：全不可用要分清「坏了几把」与「被你自己的
-	// 过滤/时段排除了几把」——否则用户看到 502 会以为是代理坏了，而不是昨天的
-	// 配置在起作用。绝不偷偷动用被排除的号（过滤/时段为省积分而生，可用性让位）。
-	// FilteredOutOf 把 FR-3.16 过滤与 FR-3.17 时段禁用并入同一计数（两者都是
-	// 配置意图非故障），文案里「过滤排除」对两者统一——时段卡片就在过滤区里。
-	if filtered := h.d.Pool.FilteredOutOf(pool.ClassOf(ep), model); filtered > 0 {
-		writeProxyError(w, http.StatusBadGateway, "proxy_no_available_key",
-			"池内 "+strconv.Itoa(h.d.Pool.Size())+" 把 key 全部不可用：冷却/标死/禁用 "+
-				strconv.Itoa(h.d.Pool.Size()-filtered)+" 把 + 被你的过滤/时段禁用排除 "+strconv.Itoa(filtered)+
-				" 把（面板 key 卡片可改）", true)
+	// FR-3.16/FR-15.8 严格排除的可解释性：全不可用要分清「坏了几把」「被你自己的
+	// 过滤/时段排除了几把」「模型不在那把 key 所在站的清单里几把」——否则用户看到
+	// 502 会以为是代理坏了，而不是昨天的配置在起作用。绝不偷偷动用被排除的号。
+	// FilteredOutOf 与 StationRejectedOf 互斥（都先跳过已计入对方账的 key）。
+	filtered := h.d.Pool.FilteredOutOf(pool.ClassOf(ep), model)
+	mismatched := h.d.Pool.StationRejectedOf(pool.ClassOf(ep), model)
+	if filtered > 0 || mismatched > 0 {
+		base := h.d.Pool.Size() - filtered - mismatched
+		if base < 0 {
+			base = 0
+		}
+		msg := "池内 " + strconv.Itoa(h.d.Pool.Size()) + " 把 key 全部不可用：冷却/标死/禁用 " +
+			strconv.Itoa(base) + " 把"
+		if filtered > 0 {
+			msg += " + 被你的过滤/时段禁用排除 " + strconv.Itoa(filtered) + " 把（面板 key 卡片可改）"
+		}
+		if mismatched > 0 {
+			msg += " + 模型 " + model + " 不在其所在站的清单里 " + strconv.Itoa(mismatched) +
+				" 把（两站清单互不相通，面板「模型清单」可核对）"
+		}
+		writeProxyError(w, http.StatusBadGateway, "proxy_no_available_key", msg, true)
 		return
 	}
 	writeProxyError(w, http.StatusBadGateway, "proxy_no_available_key",

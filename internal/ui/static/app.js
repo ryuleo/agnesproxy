@@ -566,6 +566,9 @@ function renderKeys(rows) {
 //
 // 已知模型全集 = 模型清单卡同源（state.models），加上黑名单里已有的名字
 // （避免「手动加的、清单里没有的」在重渲染时凭空消失）。
+// v1.77 起再按 key 所在站收窄（FR-15.8）：国内站的 key 只列国内站清单，
+// 国际站同理——两站清单互不相通，把别站模型放在这里等于引导用户配一个
+// 永远打不通的黑名单。
 
 var FILTER_CLASSES = [
   { key: 'chat', label: '文本' },
@@ -652,20 +655,45 @@ function saveFilter(k, f, done) {
   }).catch(function (e) { if (!needLogin(e)) showToast('过滤保存失败：' + e.message, true); });
 }
 
-// keyModelUniverse 汇出这把 key 可点选的模型全集：清单（含落盘历史）∪ 已配黑名单。
-function keyModelUniverse() {
+// stationModels 返回某站（"国内站"/"国际站"）的模型名列表：
+// 当前清单优先，落盘历史兜底；null = 这个站还没有任何清单（面板就回落到并集）。
+function stationModels(label) {
+  var cur = null;
+  (state.models || []).forEach(function (st) {
+    if (st.label !== label) return;
+    var list = (st.entries || []).map(function (e) { return e.id; });
+    if (list.length) cur = list;
+  });
+  if (!cur && state.catalog && state.catalog[label]) {
+    var hist = state.catalog[label].models || [];
+    if (hist.length) cur = hist.slice();
+  }
+  return cur;
+}
+
+// keyModelUniverse 汇出**这把 key 所在站**可点选的模型：本站清单（含落盘历史）
+// ∪ 已配黑名单（黑名单可能含别站名字——老配置或判断错站时留下的，必须继续显示
+// 才能取消）。站点清单未知（从没取到过）时回落到两站并集：宁可多显示，也不能
+// 把 chips 判空让人以为「没模型可选」。
+function keyModelUniverse(k) {
   var seen = {}, out = [];
   function add(m) {
     if (m && !seen[m]) { seen[m] = true; out.push(m); }
   }
-  (state.models || []).forEach(function (st) {
-    (st.entries || []).forEach(function (e) { add(e.id); });
-  });
-  if (state.catalog) {
-    Object.keys(state.catalog).forEach(function (label) {
-      (state.catalog[label].models || []).forEach(add);
+  var own = (k && k.station) ? stationModels(k.station) : null;
+  if (own) {
+    own.forEach(add);
+  } else {
+    (state.models || []).forEach(function (st) {
+      (st.entries || []).forEach(function (e) { add(e.id); });
     });
+    if (state.catalog) {
+      Object.keys(state.catalog).forEach(function (label) {
+        (state.catalog[label].models || []).forEach(add);
+      });
+    }
   }
+  if (k) filterOfRow(k).models.forEach(add);
   return out;
 }
 
@@ -685,7 +713,7 @@ function keyFilterPanel(k) {
   // v0.2.66 第三改（用户裁决）：撤类别三开关——「想禁视频就禁
   // agnes-video-2.5-flash」，模型名一层就够，类别维度是重复入口。
   // 后端 disabled_classes 判据保留（兼容已存配置），面板不再出这个入口。
-  var uni = keyModelUniverse();
+  var uni = keyModelUniverse(k);
   var hidden = modelHidden();
   var shown = [];
   uni.forEach(function (m) {
@@ -712,6 +740,11 @@ function keyFilterPanel(k) {
   } else {
     panel.appendChild(el2('div', 'muted small',
       '没有可显示的模型（清单未获取，或全部已在「模型清单 → key 卡片显示配置」里划掉）'));
+  }
+  // 站点说明（FR-15.8）：让用户一眼看懂「这里为什么没有另一个站的模型」。
+  if (k && k.station) {
+    panel.appendChild(el2('div', 'muted small',
+      '只列出 ' + k.station + ' 的模型：两站清单互不相通，别站模型不会被路由到这把 key。'));
   }
   panel.appendChild(keySchedulePanel(k));
   return panel;

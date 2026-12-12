@@ -70,6 +70,10 @@ type runtime struct {
 	aff *proxy.Affinity
 
 	mag *models.Aggregator
+	// midx 是「站 → 模型名集合」索引（FR-15.8）：选号闸门用它回答
+	// 「这个模型在 key 所在站的清单里吗」。数据来源 = 启动时的落盘历史 +
+	// 每次清单成功刷新；清单未知时池层放行（见 pool.Config.StationModels）。
+	midx *models.Index
 
 	ph   *proxy.Handler
 	sess *admin.Sessions
@@ -122,6 +126,9 @@ func newRuntime(h plugin.Host, dir, version string) (*runtime, error) {
 
 	rt.ed = keys.NewEditor(rt.cfgKeyRows, rt.cfgSaveRows)
 	rt.kp = keys.New(nil)
+	// 站点模型索引必须先于 pool 建好：选号闸门的回调要摸它（FR-15.8）。
+	// 清单本身在 store 载入后才灌（历史）与刷新（上游），指针先立住即可。
+	rt.midx = models.NewIndex()
 	rt.eng = stats.New(pricingTable(cfg), cfg.Log.FailRing)
 	rt.aff = proxy.NewAffinity(cfg.Affinity.Enabled,
 		time.Duration(cfg.Affinity.TTLH)*time.Hour, cfg.Affinity.Cap)
@@ -139,7 +146,9 @@ func newRuntime(h plugin.Host, dir, version string) (*runtime, error) {
 	rt.pl = pool.New(pool.Config{Soft: soft, Hard: hard, Model: model, Threshold: threshold,
 		CreateRest: cfg.CreateRestCfg(),
 		Event:      func(f string, args ...any) { log.Printf("[池] "+f, args...) },
-		BusyOf:     func(id string) int { return rt.eng.PendingOf(id) }},
+		BusyOf:     func(id string) int { return rt.eng.PendingOf(id) },
+		// FR-15.8：模型不在 key 所在站的清单里就不许路由过去（清单未知时放行）。
+		StationModels: rt.midx.AllowsHost},
 		rt.kp.IDs(), rt.hostOf, rt.paidOf)
 	rt.syncKeyScope()
 	if len(cfg.Orders) > 0 {
@@ -197,7 +206,13 @@ func newRuntime(h plugin.Host, dir, version string) (*runtime, error) {
 			return hist
 		}
 	}
+	// 落盘历史同时灌进站点索引（FR-15.8）：冷启动后的第一个请求就能按清单判站，
+	// 不必等面板点一次「刷新」；清单真的取不到时这份历史就是唯一依据。
+	for label, e := range catalogHist {
+		rt.midx.Set(label, e.Models)
+	}
 	rt.mag.OnPersist = func(label string, names []string, at time.Time) {
+		rt.midx.Set(label, names) // FR-15.8：刷新成功即更新选号闸门
 		rt.catMu.Lock()
 		if rt.catalog == nil {
 			rt.catalog = map[string]store.CatalogEntry{}

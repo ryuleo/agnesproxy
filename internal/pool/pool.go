@@ -52,6 +52,11 @@ type Config struct {
 	Event func(format string, args ...any)
 	// BusyOf 报告一把 key 当前有多少视频任务在跑（FR-4.14）。nil = 不做负载均衡。
 	BusyOf func(id string) int
+	// StationModels 回答「这个模型在 key 所在站的上游清单里吗」（FR-15.8）。
+	// known=false ⇒ 该站还没有清单（没取过/取失败）⇒ 必须放行，不能因为
+	// 面板没点刷新就把全池判死。allowed=false 且 known=true ⇒ 该站确实没有
+	// 这个模型，选号时跳过这把 key（配置事实，不是故障：不冷却、不写 Reason）。
+	StationModels func(host, model string) (allowed, known bool)
 }
 
 // eventLog 是池事件出口（FR-12.4）：冷却/恢复写一行进运行日志，排障不再靠考古。
@@ -201,7 +206,8 @@ func (p *Pool) Single() bool { p.mu.RLock(); defer p.mu.RUnlock(); return p.sing
 // healthyLocked 是**唯一**健康判据（C-7）。调用方必须持锁。
 // 判据包含：手动禁用、标死、整 key 冷却到期时刻、端点类冷却、模型级冷却、
 // **调用过滤**（FR-3.16，第四维度：类别开关 + 模型黑名单，配置意图非故障）、
-// **时段禁用**（FR-3.17，第五维度：现算时间窗 + 类别开关，窗口外零开销）。
+// **站点模型清单**（FR-15.8，第五维度：这把 key 所在的站没有这个模型 ⇒ 不路由过去）、
+// **时段禁用**（FR-3.17，第六维度：现算时间窗 + 类别开关，窗口外零开销）。
 // 任何选择路径（Pick / PickExcluding / PickByID / 亲和命中复核）都不得绕过它另写一套。
 // 需要「不过滤」的合法豁免（已建单任务的轮询 / /v1/models / 探活）走 healthyIgnoringFilter。
 func (p *Pool) healthyLocked(k *Key, now time.Time, ep Endpoint, model string) bool {
@@ -211,6 +217,11 @@ func (p *Pool) healthyLocked(k *Key, now time.Time, ep Endpoint, model string) b
 	if f, ok := filterOfLocked(k); ok && f.blocks(ClassOf(ep), model) {
 		return false
 	}
+	// FR-15.8：两站清单互不相通，模型不在本站清单里就不许打过去。
+	// 清单未知（known=false）时放行——拿不到数据时不替上游做判断。
+	if p.stationRejectsLocked(k, ep, model) {
+		return false
+	}
 	// FR-3.17 时段禁用：与过滤同维度（类级、配置意图），但按 now 现算窗口。
 	// 轮询旁路豁免走的是 healthyIgnoringFilter，天然不含这一判据——
 	// 窗口开始前已建单的视频任务照样能查回结果（钱已花）。
@@ -218,6 +229,19 @@ func (p *Pool) healthyLocked(k *Key, now time.Time, ep Endpoint, model string) b
 		return false
 	}
 	return true
+}
+
+// stationRejectsLocked 是 FR-15.8 的判据本体（调用方持锁）。轮询旁路走
+// healthyIgnoringFilter，天然不含它——已建单任务的查询必须能查回结果。
+func (p *Pool) stationRejectsLocked(k *Key, ep Endpoint, model string) bool {
+	if k == nil || model == "" || p.cfg.StationModels == nil {
+		return false
+	}
+	if ep == EPVideoPoll {
+		return false // 既成调用豁免（FR-3.16/15.8 同一口径）
+	}
+	allowed, known := p.cfg.StationModels(k.Host, model)
+	return known && !allowed
 }
 
 // healthyIgnoringFilter 是健康判据里**不含过滤**的部分（FR-3.16 旁路豁免）。
@@ -334,6 +358,35 @@ func (p *Pool) FilteredOutOf(c Class, model string) int {
 		// 502 文案把「永远禁」（过滤）与「这个时段禁」（时段）分列，用户一眼
 		// 分得清哪笔账是配置意图、哪笔是时间窗口。
 		if s, ok := scheduleOfLocked(k); ok && s.blocks(now, c) {
+			n++
+		}
+	}
+	return n
+}
+
+// StationRejectedOf 统计「健康、没被用户过滤/时段挡住，但那把 key 所在站的
+// 模型清单里没有这个模型」的 key 数（FR-15.8）。与 FilteredOutOf 互斥：
+// 两边都先跳过不健康与已计入过滤/时段的 key，加起来不会重复记账。
+func (p *Pool) StationRejectedOf(c Class, model string) int {
+	if model == "" || p.cfg.StationModels == nil {
+		return 0
+	}
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	n := 0
+	now := p.now()
+	for _, id := range p.orderForLocked(c) {
+		k := p.keys[id]
+		if k == nil || !healthyIgnoringFilter(k, now, EPChat, "") {
+			continue
+		}
+		if f, ok := filterOfLocked(k); ok && f.blocks(c, model) {
+			continue
+		}
+		if s, ok := scheduleOfLocked(k); ok && s.blocks(now, c) {
+			continue
+		}
+		if allowed, known := p.cfg.StationModels(k.Host, model); known && !allowed {
 			n++
 		}
 	}

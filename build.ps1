@@ -15,7 +15,7 @@
 
 param(
     [switch]$SkipRace,
-    [string]$Version = "0.2.85",
+    [string]$Version = "0.2.86",
     # 插件编译开关：逗号分隔的 build tags，默认 agnes
     #（官方发布形态）。-Tags "" = 纯壳。
     # 八步门禁里 vet / test / build 三步全部透传该值；打出的包名带 tag 后缀
