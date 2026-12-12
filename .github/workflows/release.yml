@@ -45,9 +45,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          # 只传压缩包：裸 exe/二进制与包内内容重复，页面多了只会让人犹豫下哪个
           files: |
             release/agnesproxy-*-win64.zip
-            release/dist/agnesproxy.exe
 
   # Linux 产物：纯 Go 交叉编译（CGO 关闭），一次出 amd64 + arm64 两个 tar.gz。
   # 跑不了产物级 selftest（脚本在 ubuntu 上其实是「本机编译」，所以这里顺带跑一遍）。
@@ -75,5 +75,4 @@ jobs:
         with:
           files: |
             release/agnesproxy-*-linux-*.tar.gz
-            release/dist/agnesproxy-linux-*
 
