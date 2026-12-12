@@ -1,9 +1,24 @@
 package pool
 
 import (
+	"os"
 	"testing"
 	"time"
 )
+
+// TestMain 把测试进程的 time.Local 钉成 UTC+8。
+//
+// 本文件的窗口断言以「测试钟（12:00 UTC）的本地 20:00」为基准；CI runner 是 UTC，
+// 不钉时区时「本地」就是 12:00，19:00–21:00 之类的固定窗口会全部判成窗外
+// （2026-12-12 GitHub Actions 上五条用例全红，本机 +08:00 却全绿）。
+// 判据本身走 time.Local，测试也钉 time.Local，两边同源才谈得上确定性。
+func TestMain(m *testing.M) {
+	old := time.Local
+	time.Local = time.FixedZone("TEST+08", 8*3600)
+	code := m.Run()
+	time.Local = old
+	os.Exit(code)
+}
 
 // ---- FR-3.17 每 key 时段禁用 --------------------------------------------
 //
