@@ -97,9 +97,6 @@ type runtime struct {
 	// 0.2.54 修的断桥：portHook 只存不读、rt.port 只读不写，/status 恒报
 	// port=0，唤醒与「复制登录链接」拼出 127.0.0.1:0 死链。
 	port atomic.Int32
-	// requestStop 由壳注入：面板「退出服务」按钮最终要停整个进程（FR-13.5），
-	// 这是插件跨越边界的唯一「请求停机」通道。
-	requestStop func()
 	// pluginsSnapshot 由宿主断言注入（§6.3 /status.plugins 数据源；可 nil）。
 	pluginsSnapshot func() []map[string]any
 }
@@ -154,6 +151,14 @@ func newRuntime(h plugin.Host, dir, version string) (*runtime, error) {
 	if len(cfg.Orders) > 0 {
 		rt.pl.SetOrders(classOrders(cfg.Orders))
 	}
+	// 选号规则（模型过滤 + 时段禁用）必须在启动装配里落一次。
+	//
+	// 这里曾漏装（0.2.87 修）：loadKeys 在 pool.New 之前跑，池级规则的装配
+	// 写在 loadKeys 的 `if rt.pl != nil` 里 ⇒ 每次启动整块被跳过，表现是
+	// 重启后 model_filters / key_schedules 全部失效，直到面板里改一次配置
+	// 触发 reload()。2026-12-16 凌晨实测踩到：00:00–08:00 的视频时段禁用
+	// 没生效，视频建单一路走到被禁的号上。
+	rt.applyPoolRules()
 
 	rt.st = store.New(filepath.Join(dir, "state.json"))
 	var catalogHist map[string]store.CatalogEntry
@@ -288,12 +293,8 @@ func (rt *runtime) adminDeps() admin.Deps {
 		},
 		StatePath: rt.st.Path,
 		Reload:    rt.reload,
-		Shutdown: func() {
-			if rt.requestStop != nil {
-				rt.requestStop()
-			}
-		},
-		Restart: rt.requestRestart,
+		Shutdown:  rt.stopSelf,
+		Restart:   rt.requestRestart,
 		Wake: func(oneShot bool) (string, error) {
 			tok, _ := rt.sessIssue(oneShot)
 			return rt.urlFor(tok), nil
@@ -421,6 +422,20 @@ func (rt *runtime) requestRestart() {
 	log.Printf("重启: 宿主未注入重启能力（测试环境），忽略")
 }
 
+// stopSelf 请求壳停机：面板「退出服务」与 POST /shutdown 的终点（FR-13.5）。
+//
+// 钩子必须**按调用时读**，不能装配时快照进字段：WireShell 的注入时机由壳决定，
+// 快照一旦发生在注入之前就永久是 nil。0.2.88 修的就是这个——0.2.86 起
+// /shutdown 一直返回 200「正在优雅停机」，进程却纹丝不动（当时读的
+// rt.requestStop 字段全仓没有任何赋值）。2026-12-16 换包时实测踩到。
+func (rt *runtime) stopSelf() {
+	if requestStopHook != nil {
+		requestStopHook()
+		return
+	}
+	log.Printf("停机: 宿主未注入停机能力（测试环境），忽略")
+}
+
 // ---- key 池 / 状态（原 app 同名方法原样搬） ----
 
 // hostHook 仅测试注入：非空时 hostOf 直接返回它（探活单测把上游指到 httptest）。
@@ -468,26 +483,7 @@ func (rt *runtime) loadKeys() {
 	if rt.pl != nil {
 		rt.pl.Reload(np.IDs(), rt.hostOf, rt.paidOf)
 		rt.syncKeyScope()
-		// 过滤装配（FR-3.16）：config 的 model_filters 是过滤的事实来源，
-		// reload 时整表重灌（Reload 只保留存活 key 的内存态，整灌幂等）。
-		fs := make(map[string]pool.Filter, len(rt.cfg.ModelFilters))
-		for id, mf := range rt.cfg.ModelFilters {
-			fs[id] = pool.NewFilter(mf.DisabledClasses, mf.BlockedModels)
-		}
-		rt.pl.SetFilters(fs)
-		// 时段禁用装配（FR-3.17）：config 的 key_schedules 是事实来源，
-		// 与过滤同款整表重灌。字符串 "HH:MM" → 本地时刻在这里换算
-		//（pool.Schedule 只认 time.Time，解析失败整条跳过并留痕）。
-		ss := make(map[string]pool.Schedule, len(rt.cfg.KeySchedules))
-		for id, ks := range rt.cfg.KeySchedules {
-			s, perr := pool.NewSchedule(ks.Start, ks.End, ks.DisabledClasses)
-			if perr != nil {
-				log.Printf("key %s 的时段禁用配置无效已跳过: %v", id, perr)
-				continue
-			}
-			ss[id] = s
-		}
-		rt.pl.SetSchedules(ss)
+		rt.applyPoolRules()
 	}
 	for _, w := range np.Warnings() {
 		log.Printf("key 配置第 %d 行已跳过: %s", w.Line, w.Reason)
@@ -496,6 +492,59 @@ func (rt *runtime) loadKeys() {
 		log.Printf("key 配置没有可用 key（%v）：在面板里点「添加」补", perr)
 	} else if err != nil {
 		log.Printf("key 配置读取失败: %v", err)
+	}
+}
+
+// applyPoolRules 把 config 里的「模型过滤 + 时段禁用」整表灌进池子。
+//
+// 两个调用时机，必须是同一份代码：启动装配（pool.New/SetOrders 之后）与
+// reload（loadKeys 尾）。分开写两遍必然漂移——0.2.87 之前只有 loadKeys 里
+// 那一份，于是启动时整块被跳过。
+func (rt *runtime) applyPoolRules() {
+	if rt.pl == nil {
+		return
+	}
+	// 过滤装配（FR-3.16）：config 的 model_filters 是事实来源，
+	// reload 时整表重灌（Reload 只保留存活 key 的内存态，整灌幂等）。
+	fs := make(map[string]pool.Filter, len(rt.cfg.ModelFilters))
+	filtered := 0
+	for id, mf := range rt.cfg.ModelFilters {
+		fs[id] = pool.NewFilter(mf.DisabledClasses, mf.BlockedModels)
+		if len(mf.BlockedModels) > 0 || len(mf.DisabledClasses) > 0 {
+			filtered++
+		}
+	}
+	rt.pl.SetFilters(fs)
+
+	// 时段禁用装配（FR-3.17）：与过滤同款整表重灌。字符串 "HH:MM" → 本地时刻
+	// 在这里换算（pool.Schedule 只认 time.Time，解析失败整条跳过并留痕）。
+	ss := make(map[string]pool.Schedule, len(rt.cfg.KeySchedules))
+	for id, ks := range rt.cfg.KeySchedules {
+		if strings.TrimSpace(ks.Start) == "" && strings.TrimSpace(ks.End) == "" {
+			if len(ks.DisabledClasses) > 0 {
+				// 只给类别不给时间是「未启用」而不是「全天禁用」——这条静默语义
+				// 踩过：8a74 的 disabled_classes:["video"] 一直当没配处理。
+				log.Printf("key %s 的时段禁用只有类别没有起止时间，按未启用处理"+
+					"（要全天禁用请改用模型过滤的 disabled_classes）", id)
+			}
+			continue
+		}
+		s, perr := pool.NewSchedule(ks.Start, ks.End, ks.DisabledClasses)
+		if perr != nil {
+			log.Printf("key %s 的时段禁用配置无效已跳过: %v", id, perr)
+			continue
+		}
+		if len(s.ClassesDisabled) == 0 {
+			continue // 未启用，或类别名全部不认识
+		}
+		ss[id] = s
+	}
+	rt.pl.SetSchedules(ss)
+
+	// 一行启动留痕：这条日志是「规则到底装上没有」的唯一现场证据，
+	// 没有它就只能在 0 点后看选号结果反推（本次事故的排查代价）。
+	if filtered > 0 || len(ss) > 0 {
+		log.Printf("选号规则已装配: 模型过滤 %d 把 · 时段禁用 %d 条", filtered, len(ss))
 	}
 }
 
@@ -561,6 +610,13 @@ func (rt *runtime) markDirty() {
 }
 
 // PersistLoop 对应原 persistLoop（30s 定期落盘 + 去抖）；壳在 serve 后启动它。
+//
+// 它是空闲时仅有的两个常驻循环之一（另一个是壳的 5s 托盘心跳），所以两件事
+// 都要顾：
+//   - 不空转：30s 那一拍只在「账本变了」或「刚跨日」时才写盘。原来无条件落盘，
+//     空闲一天要 marshal 全量 state（约 62KB）再 fsync+rename 2880 次；
+//   - 不带走进程：落盘/滚账的 panic 一律隔离并记日志。常驻 goroutine 里一次
+//     意外就会让转发和代轮询一起消失（2026-12-15 那次静默死亡即此类）。
 func (rt *runtime) PersistLoop() {
 	// 标死探活自愈（FR-6.6 转正，方案 C）：与落盘循环同生命周期（stopped 通道
 	// 同源），单飞 goroutine，壳停机即退。放这里而不是壳，壳对「探活」无认知。
@@ -569,6 +625,8 @@ func (rt *runtime) PersistLoop() {
 	deb.Stop()
 	tick := time.NewTicker(30 * time.Second)
 	defer tick.Stop()
+
+	var saved uint64 // 上次成功落盘时账本的版本号（stats.Revision）
 	for {
 		select {
 		case <-rt.stopped:
@@ -576,17 +634,50 @@ func (rt *runtime) PersistLoop() {
 		case <-rt.dirty:
 			deb.Reset(300 * time.Millisecond)
 		case <-deb.C:
-			if err := rt.saveState(); err != nil {
-				log.Printf("落盘失败: %v", err)
+			// 去抖路径由脏标记驱动，一定有意义。先记版本再快照：快照期间来的
+			// 新变更会让 Revision 继续往前走，下一拍自然会再写一次。
+			rev := rt.eng.Revision()
+			if rt.persist("落盘失败") {
+				saved = rev
 			}
 		case <-tick.C:
-			rt.eng.RollIfNewDay()
-			if err := rt.saveState(); err != nil {
-				log.Printf("定期落盘失败: %v", err)
+			// 跨日必须落盘：昨天那天的产出量只在滚账这一刻能固化。
+			// 健康度不走这里——壳的 5s 心跳已经在刷，这里再刷只是多扫一次池。
+			rolled := rt.rollDay()
+			if !rolled && rt.eng.Revision() == saved {
+				continue // 空闲且账本没变：这一拍不碰磁盘
 			}
-			rt.notifyHealth()
+			rev := rt.eng.Revision()
+			if rt.persist("定期落盘失败") {
+				saved = rev
+			}
 		}
 	}
+}
+
+// persist 落一次盘：错误与 panic 都只记日志（常驻循环不能因落盘异常退出）。
+// 返回是否成功，调用方据此决定下一拍要不要重试。
+func (rt *runtime) persist(what string) (ok bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("%s panic（已隔离，循环继续）: %v", what, r)
+		}
+	}()
+	if err := rt.saveState(); err != nil {
+		log.Printf("%s: %v", what, err)
+		return false
+	}
+	return true
+}
+
+// rollDay 跨日滚账，异常只记日志；返回是否真的跨了日（据此决定要不要落盘）。
+func (rt *runtime) rollDay() (rolled bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("跨日滚账 panic（已隔离，循环继续）: %v", r)
+		}
+	}()
+	return rt.eng.RollIfNewDay()
 }
 
 // RequestStopDirty 关闭内部 stopped 通道（壳停机时调用，让 PersistLoop 退出）。
@@ -792,12 +883,15 @@ func (p *Plugin) HealthData() (healthy, total, today int) {
 	if p.r == nil || p.r.pl == nil || p.r.eng == nil {
 		return 0, 0, 0
 	}
-	for _, id := range p.r.kp.IDs() {
+	// 只取一次 ID 列表：原来循环和返回值各调一次 IDs()，多分配一份切片，
+	// 而这条路径 5s 跑一次、常驻好几天。
+	ids := p.r.kp.IDs()
+	for _, id := range ids {
 		if p.r.pl.Healthy(id, pool.EPChat, "") {
 			healthy++
 		}
 	}
-	return healthy, len(p.r.kp.IDs()), p.r.eng.TodayCount()
+	return healthy, len(ids), p.r.eng.TodayCount()
 }
 
 // moveKey / moveKeyTo / indexIn / classOrders / configOrders（原样搬）。

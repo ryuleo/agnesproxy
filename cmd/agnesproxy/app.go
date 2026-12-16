@@ -337,18 +337,7 @@ func (a *app) runTray() {
 			}
 		},
 	}
-	go func() {
-		t := time.NewTicker(5 * time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-a.stopped:
-				return
-			case <-t.C:
-				a.notifyHealth()
-			}
-		}
-	}()
+	go a.watchHealth()
 
 	icon, warn := agnesIcons()
 	err := tray.Run(icon, warn, a.health(), actions)
@@ -379,6 +368,35 @@ func (a *app) notifyHealth() {
 	if a.trayReady() {
 		tray.SetHealth(a.health())
 	}
+}
+
+// watchHealth 是托盘健康度的 5s 心跳（空闲时的常驻循环之一）。
+//
+// 之所以抽成方法并单独加 recover：它是进程里没有安全网的定时循环之一，
+// 2026-12-15 那次静默死亡（日志断在半路、系统侧无任何记录）最可能就是
+// 这类循环里的意外把整个进程带走了。刷新失败只能丢一次刷新，不能丢代理。
+func (a *app) watchHealth() {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-a.stopped:
+			return
+		case <-t.C:
+			a.refreshHealth()
+		}
+	}
+}
+
+// refreshHealth 拉一次健康度推给托盘：池/统计/托盘任何一处异常都只影响这一次
+// 刷新，记日志后继续下一拍，转发与代轮询不受影响。
+func (a *app) refreshHealth() {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("托盘健康刷新 panic（已隔离，心跳继续）: %v", r)
+		}
+	}()
+	a.notifyHealth()
 }
 
 // openSettings 打开面板「设置」页（托盘右键「系统设置」）。

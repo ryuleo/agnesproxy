@@ -279,6 +279,11 @@ type Engine struct {
 	failLog     []FailEntry
 	failCap     int
 
+	// rev 是账本版本号：凡是会进 state.json 的变更都 +1（调用方持锁）。
+	// 落盘循环靠它判断「这一拍有没有东西要写」——原来无条件每 30s 写一次，
+	// 空闲一天白写 2880 次。
+	rev uint64
+
 	// 轮询账目回调（0.2.41 可观测性，SetPollObservers 注入；nil = 面板缺列）。
 	pollMeta   func(taskID string) (polls, rateLimited, lastPollAgo int, ok bool)
 	keyCooling func(keyID string) bool
@@ -441,6 +446,7 @@ func (e *Engine) rollDayLocked(today string) {
 	e.day.init()
 	e.ring = [60]MinutePoint{}
 	e.hours = [24]HourStat{}
+	e.rev++
 }
 
 // Apply 记一次客户端请求。必须只在请求结束时调用一次（FR-3.9）。
@@ -605,6 +611,7 @@ func (e *Engine) Apply(r Row) {
 	hs.RetSeconds += e.day.RetSeconds - ret0
 	hs.ReqSeconds += e.day.ReqSeconds - req0
 	hs.Images += accumImages(&e.day) - img0
+	e.rev++
 }
 
 // addVideoRequestLocked 记请求口径秒数（此时还没金额，等结算）。
@@ -756,6 +763,7 @@ func (e *Engine) settleVideoLocked(taskID string, retSeconds int, tier string, e
 		e.day.Estimated++
 		e.total.Estimated++
 	}
+	e.rev++
 }
 
 // PendingOf 报告一把 key 当前在跑的视频单数（FR-4.14 给 pool 选号用）。
@@ -773,12 +781,15 @@ func (e *Engine) PendingOf(id string) int {
 
 // RollIfNewDay 墙钟驱动的日切（FR-8.25）：没有流量时也要翻页，否则昨天的账
 // 被继续当今天展示。幂等。给 persistLoop 的 30s tick 用。
-func (e *Engine) RollIfNewDay() {
+// 返回是否真的跨了日：调用方据此决定要不要立刻落盘（没跨日且没别的变更就不写）。
+func (e *Engine) RollIfNewDay() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if t := e.now().Format("2006-01-02"); t != e.today {
 		e.rollDayLocked(t)
+		return true
 	}
+	return false
 }
 
 // DiscardPending 手动放弃一个在跑任务（FR-8.24）：从待结算表删除，**不记产出**——
@@ -790,6 +801,7 @@ func (e *Engine) DiscardPending(taskID string) bool {
 		return false
 	}
 	delete(e.pending, taskID)
+	e.rev++
 	return true
 }
 
@@ -1236,6 +1248,13 @@ func (e *Engine) TodayCount() int {
 	return e.day.Count
 }
 
+// Revision 返回账本版本号（见 Engine.rev）。落盘循环比对它决定要不要写盘。
+func (e *Engine) Revision() uint64 {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.rev
+}
+
 // reconcileLedgerLocked 是加载后的**账本对账**（FR-8.18）。放在 migratePollLedgerLocked
 // 与 backfillLegacyCountsLocked 之后跑 —— 前两个是「旧口径搬到新口径」的一次性迁移，
 // 对账是「搬完之后互相矛盾的数按不变式拉平」，顺序反了就会拿迁移前的脏数去拉平。
@@ -1520,5 +1539,6 @@ func (e *Engine) Unmarshal(b []byte) error {
 	// 必须放在最后：对账要往小时账本里补差额，而小时账本上面刚从 p.Hours 恢复完。
 	e.backfillLegacyCountsLocked(p.PerKey)
 	e.reconcileLedgerLocked()
+	e.rev++ // 载入后的对账可能改过数：让落盘循环把拉平后的账本写回一次
 	return nil
 }

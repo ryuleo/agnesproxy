@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 
 	"agnesproxy/internal/platform"
 )
@@ -21,6 +22,12 @@ var version = "0.1.0-dev"
 func main() { os.Exit(run(os.Args[1:])) }
 
 func run(args []string) int {
+	// 崩溃取证必须赶在任何业务代码之前：启动早期（flag 解析、插件装配、bind）
+	// 的 panic 一样会带走进程，而那些恰恰最难复现。装不上不致命——退回
+	// 「只有 stderr」的老行为，服务照常起（有崩溃文件更好，起不来最糟）。
+	crashPath, _ := platform.InstallCrashOutput(
+		filepath.Join(platform.DataDir(platform.ExePath()), "logs"))
+
 	fs := flag.NewFlagSet("agnesproxy", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	var (
@@ -86,6 +93,11 @@ func run(args []string) int {
 	if err := a.serve(); err != nil {
 		fatal("AgnesProxy 监听失败", err)
 		return 1
+	}
+	// 崩溃文件路径进日常日志：真出意外时用户/我们都能一眼找到堆栈，
+	// 不必再去翻数据目录猜文件名。
+	if crashPath != "" {
+		log.Printf("崩溃输出: %s（未捕获 panic 会写这里）", crashPath)
 	}
 	if opt.Autostart {
 		log.Printf("由开机自启拉起（--autostart），不弹通知")
